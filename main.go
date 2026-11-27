@@ -1,7 +1,9 @@
-// Bangla Terminal: a web-based terminal that renders Bangla properly.
+// Bangla Terminal: a terminal that renders Bangla properly.
 //
-// The server runs your shell in a pseudo-terminal and streams it to the
-// browser over a WebSocket. The web UI (in web/) is embedded in the binary.
+// The server runs your shell in a pseudo-terminal and streams it to a web UI
+// over a WebSocket. The UI (in web/) is embedded in the binary. By default it
+// opens in a native macOS window (see window.go); with -browser it runs as a
+// server for your web browser instead.
 //
 // Security: this gives full shell access to whoever can connect, so it only
 // listens on 127.0.0.1, only answers requests addressed to 127.0.0.1/localhost
@@ -39,9 +41,10 @@ import (
 var webFS embed.FS
 
 func main() {
-	port := flag.Int("port", 4747, "port to listen on (127.0.0.1 only)")
+	browser := flag.Bool("browser", false, "run as a server for your web browser instead of opening a window")
+	port := flag.Int("port", 4747, "with -browser: port to listen on (127.0.0.1 only)")
 	shell := flag.String("shell", defaultShell(), "shell to run")
-	noOpen := flag.Bool("no-open", false, "don't open the browser automatically")
+	noOpen := flag.Bool("no-open", false, "with -browser: don't open the browser automatically")
 	dev := flag.Bool("dev", false, "serve web/ from disk instead of the embedded copy (for editing the UI)")
 	flag.Parse()
 
@@ -58,8 +61,37 @@ func main() {
 		}
 	}
 
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(*port))
-	allowedHosts := map[string]bool{addr: true, "localhost:" + strconv.Itoa(*port): true}
+	if !*browser {
+		// App mode: a private server on a random free port, shown in a native window.
+		url, err := startServer(0, web, token, *shell)
+		if err != nil {
+			log.Fatal(err)
+		}
+		runWindow(url) // returns when the window closes
+		return
+	}
+
+	url, err := startServer(*port, web, token, *shell)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Bangla Terminal running. Open:\n\n  %s\n\nPress Ctrl+C to stop.\n", url)
+	if !*noOpen {
+		openBrowser(url)
+	}
+	select {} // serve until killed
+}
+
+// startServer listens on 127.0.0.1:port (0 = any free port), serves the UI and
+// the shell connection in the background, and returns the URL to open.
+func startServer(port int, web fs.FS, token, shell string) (string, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return "", fmt.Errorf("listen on port %d: %w", port, err)
+	}
+	addr := ln.Addr().String()
+	actualPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	allowedHosts := map[string]bool{addr: true, "localhost:" + actualPort: true}
 
 	mux := http.NewServeMux()
 	mux.Handle("/", noCache(http.FileServerFS(web)))
@@ -68,7 +100,7 @@ func main() {
 			http.Error(w, "bad token", http.StatusForbidden)
 			return
 		}
-		servePTY(w, r, *shell)
+		servePTY(w, r, shell)
 	})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,16 +113,10 @@ func main() {
 		mux.ServeHTTP(w, r)
 	})
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		log.Fatalf("listen on %s: %v", addr, err)
-	}
-	url := fmt.Sprintf("http://%s/?token=%s", addr, token)
-	fmt.Printf("Bangla Terminal running. Open:\n\n  %s\n\nPress Ctrl+C to stop.\n", url)
-	if !*noOpen {
-		openBrowser(url)
-	}
-	log.Fatal((&http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}).Serve(ln))
+	go func() {
+		log.Fatal((&http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}).Serve(ln))
+	}()
+	return fmt.Sprintf("http://%s/?token=%s", addr, token), nil
 }
 
 // clientMsg is what the browser sends: keystrokes or a new terminal size.

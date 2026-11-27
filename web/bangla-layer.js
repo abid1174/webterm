@@ -148,7 +148,7 @@ export class BanglaLayer {
     let stretch = STRETCHES[STRETCHES.length - 1];
     let natural = 0;
     for (const s of STRETCHES) {
-      natural = this.measure(run.text, fontSize, style.bold, s.keyword);
+      natural = this.measure(run.text, fontSize, style.bold, s);
       stretch = s;
       if (natural <= box) break;
     }
@@ -174,16 +174,48 @@ export class BanglaLayer {
   }
 
   measure(text, fontSize, bold, stretch) {
-    const key = `${bold ? 'b' : 'r'}${fontSize}${stretch}|${text}`;
+    const key = `${bold ? 'b' : 'r'}${fontSize}${stretch.keyword}|${text}`;
     let w = this.widths.get(key);
     if (w === undefined) {
-      // Canvas only understands the keyword form of font-stretch.
-      this.measureCtx.font = `${bold ? 700 : 400} ${stretch} ${fontSize}px ${this.fontFamily}`;
-      w = this.measureCtx.measureText(text).width;
+      const weight = bold ? 700 : 400;
+      if (this.canvasStretches()) {
+        // Canvas only understands the keyword form of font-stretch.
+        this.measureCtx.font = `${weight} ${stretch.keyword} ${fontSize}px ${this.fontFamily}`;
+        w = this.measureCtx.measureText(text).width;
+      } else {
+        const probe = this.probe();
+        probe.style.font = `${weight} ${fontSize}px ${this.fontFamily}`;
+        probe.style.fontStretch = stretch.percent;
+        probe.textContent = text;
+        w = probe.getBoundingClientRect().width;
+      }
       if (this.widths.size > 5000) this.widths.clear();
       this.widths.set(key, w);
     }
     return w;
+  }
+
+  // Some engines (older WebKit) ignore font-stretch when measuring on a
+  // canvas. Check once; if so, measure with a hidden element instead.
+  canvasStretches() {
+    if (this._canvasStretches === undefined) {
+      const sample = 'বাংলা ভাষা';
+      this.measureCtx.font = `400 normal 20px ${this.fontFamily}`;
+      const normal = this.measureCtx.measureText(sample).width;
+      this.measureCtx.font = `400 extra-condensed 20px ${this.fontFamily}`;
+      const condensed = this.measureCtx.measureText(sample).width;
+      this._canvasStretches = condensed < normal * 0.95;
+    }
+    return this._canvasStretches;
+  }
+
+  probe() {
+    if (!this._probe) {
+      this._probe = document.createElement('span');
+      this._probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre';
+      this.el.appendChild(this._probe);
+    }
+    return this._probe;
   }
 }
 

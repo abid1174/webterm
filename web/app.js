@@ -7,6 +7,18 @@ import { BanglaLayer } from './bangla-layer.js';
 const FONT_SIZE = 15;
 const BANGLA_FONT = '"Noto Sans Bengali"';
 
+// Running inside the Mac app's own window (window.go)? Then there's no browser
+// to keep Cmd+T/W/1-9 for itself, so we use the real Mac shortcuts.
+const native = typeof window.nativeQuit === 'function';
+const KEYS = native
+  ? { newTab: '⌘T', closeTab: '⌘W', tab: (n) => `⌘${n}` }
+  : { newTab: 'Ctrl+Shift+T', closeTab: 'Ctrl+Shift+W', tab: (n) => `Ctrl+${n}` };
+
+let fontSize = FONT_SIZE;
+try {
+  fontSize = Number(localStorage.getItem('fontSize')) || FONT_SIZE;
+} catch {}
+
 // Tokyo Night-ish theme.
 const theme = {
   background: '#16161e',
@@ -70,7 +82,7 @@ class Session {
     this.term = new Terminal({
       // Latin from JetBrains Mono; Bangla falls through to the invisible BnBlank.
       fontFamily: '"JetBrains Mono", BnBlank, Menlo, monospace',
-      fontSize: FONT_SIZE,
+      fontSize,
       lineHeight: 1.4, // Bangla needs room above and below
       theme,
       cursorBlink: true,
@@ -116,7 +128,7 @@ class Session {
       if (e.reason === 'shell exited') {
         this.onExit(this); // typing `exit` closes the tab, like a normal terminal
       } else {
-        this.term.write(`\r\n\x1b[2m[${e.reason || 'disconnected'}. Press Ctrl+Shift+W to close this tab.]\x1b[0m\r\n`);
+        this.term.write(`\r\n\x1b[2m[${e.reason || 'disconnected'}. Press ${KEYS.closeTab} to close this tab.]\x1b[0m\r\n`);
         if (e.code === 1006) showStatus('Could not connect. Is the server running, and is the token right?');
       }
     };
@@ -158,6 +170,10 @@ const tabs = {
     if (i === -1) return;
     this.sessions.splice(i, 1);
     s.dispose();
+    if (native && this.sessions.length === 0) {
+      window.nativeQuit(); // closing the last tab closes the app, like Terminal.app's last window
+      return;
+    }
     if (this.active === s) {
       this.active = null;
       const next = this.sessions[Math.min(i, this.sessions.length - 1)];
@@ -187,7 +203,7 @@ const tabs = {
         tab.className = 'tab' + (s === this.active ? ' active' : '');
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-selected', String(s === this.active));
-        tab.title = i < 9 ? `${s.label}  (Ctrl+${i + 1})` : s.label;
+        tab.title = i < 9 ? `${s.label}  (${KEYS.tab(i + 1)})` : s.label;
 
         const label = document.createElement('span');
         label.className = 'tab-label';
@@ -196,7 +212,7 @@ const tabs = {
         const close = document.createElement('button');
         close.className = 'tab-close';
         close.setAttribute('aria-label', `Close ${s.label}`);
-        close.title = 'Close tab (Ctrl+Shift+W)';
+        close.title = `Close tab (${KEYS.closeTab})`;
         close.textContent = '×';
         close.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -216,26 +232,71 @@ const tabs = {
     );
     emptyEl.hidden = this.sessions.length > 0;
     document.title = this.active ? `${this.active.label} · Bangla Terminal` : 'Bangla Terminal';
+    if (native) window.nativeSetTitle(this.active ? this.active.label : 'Bangla Terminal');
   },
 };
 
-// Keyboard shortcuts. The browser keeps Cmd+T / Cmd+W / Cmd+1-9 for its own
-// tabs and won't let a page use them, so these use Ctrl instead.
+// Ctrl/Cmd+9 goes to the last tab, as in browsers.
+const switchTo = (n) => () => tabs.activate(n === 9 ? tabs.sessions.at(-1) : tabs.sessions[n - 1]);
+
+// Keyboard shortcuts. Returns the action for a key event, or null.
 function tabShortcut(e) {
-  if (!e.ctrlKey || e.metaKey || e.altKey) return null;
   const key = e.key.toLowerCase();
+  if (e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (e.code === 'BracketLeft') return () => tabs.move(-1);
+    if (e.code === 'BracketRight') return () => tabs.move(1);
+  }
+
+  if (native) {
+    // Inside the app window: the usual Mac shortcuts.
+    if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
+    if (key === 't') return () => tabs.open();
+    if (key === 'w') return () => tabs.active && tabs.close(tabs.active);
+    if (key === 'q') return () => window.nativeQuit();
+    if (key === 'c') return copySelection;
+    if (key === 'v') return paste;
+    if (key === 'a') return () => tabs.active?.term.selectAll();
+    if (key === 'k') return () => tabs.active?.term.clear();
+    if (key === '=' || key === '+') return () => zoom(1);
+    if (key === '-') return () => zoom(-1);
+    if (key === '0') return () => zoom(0);
+    if (/^Digit[1-9]$/.test(e.code)) return switchTo(Number(e.code.slice(5)));
+    return null;
+  }
+
+  // In a web browser, which keeps Cmd+T / Cmd+W / Cmd+1-9 for its own tabs
+  // and won't let a page use them, so these use Ctrl instead.
+  if (!e.ctrlKey || e.metaKey || e.altKey) return null;
   if (e.shiftKey && key === 't') return () => tabs.open();
   if (e.shiftKey && key === 'w') return () => tabs.active && tabs.close(tabs.active);
-  if (e.shiftKey && (e.code === 'BracketLeft' || key === '{')) return () => tabs.move(-1);
-  if (e.shiftKey && (e.code === 'BracketRight' || key === '}')) return () => tabs.move(1);
-  if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-    const n = Number(e.code.slice(5));
-    // Ctrl+9 goes to the last tab, as in browsers.
-    return () => tabs.activate(n === 9 ? tabs.sessions.at(-1) : tabs.sessions[n - 1]);
-  }
+  if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) return switchTo(Number(e.code.slice(5)));
   return null;
 }
 const isTabShortcut = (e) => tabShortcut(e) !== null;
+
+// Copy and paste in the app window, which has no browser menu to do it.
+async function copySelection() {
+  const text = tabs.active?.term.getSelection();
+  if (text) await window.nativeClipboardWrite(text);
+}
+async function paste() {
+  const term = tabs.active?.term;
+  const text = term && (await window.nativeClipboardRead());
+  if (text) term.paste(text); // handles bracketed paste for zsh/vim
+}
+
+// Text size: Cmd+= bigger, Cmd+- smaller, Cmd+0 reset. Remembered next time.
+function zoom(step) {
+  fontSize = step === 0 ? FONT_SIZE : Math.min(32, Math.max(10, fontSize + step));
+  try {
+    localStorage.setItem('fontSize', String(fontSize));
+  } catch {}
+  for (const s of tabs.sessions) {
+    s.term.options.fontSize = fontSize;
+    s.fit.fit();
+    s.bangla.invalidate();
+  }
+}
 
 window.addEventListener(
   'keydown',
@@ -249,6 +310,8 @@ window.addEventListener(
   true,
 );
 
+$('new-tab').title = `New tab (${KEYS.newTab})`;
+$('empty-hint').textContent = `or press ${KEYS.newTab}`;
 $('new-tab').addEventListener('click', () => tabs.open());
 $('empty-new').addEventListener('click', () => tabs.open());
 window.addEventListener('resize', () => tabs.sessions.forEach((s) => s.fit.fit()));
