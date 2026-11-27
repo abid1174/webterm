@@ -20,7 +20,12 @@ const theme = {
   brightBlue: '#7aa2f7', brightMagenta: '#bb9af7', brightCyan: '#7dcfff', brightWhite: '#c0caf5',
 };
 
-const statusEl = document.getElementById('status');
+const $ = (id) => document.getElementById(id);
+const statusEl = $('status');
+const tabsEl = $('tabs');
+const panesEl = $('panes');
+const emptyEl = $('empty');
+
 function showStatus(text) {
   statusEl.textContent = text;
   statusEl.hidden = !text;
@@ -41,54 +46,212 @@ await Promise.all([
   document.fonts.load(`${FONT_SIZE}px BnBlank`, 'অ'),
 ]);
 
-const term = new Terminal({
-  // Latin from JetBrains Mono; Bangla falls through to the invisible BnBlank.
-  fontFamily: '"JetBrains Mono", BnBlank, Menlo, monospace',
-  fontSize: FONT_SIZE,
-  lineHeight: 1.4, // Bangla needs room above and below
-  theme,
-  cursorBlink: true,
-  cursorStyle: 'bar', // a block cursor would hide the Bangla letter under it
-  scrollback: 10000,
-  macOptionIsMeta: true,
-  allowProposedApi: true, // needed for terminal.unicode
-});
-
 // Column widths: Unicode 11 for everything, macOS widths for Bangla, so the
 // terminal agrees with zsh about where the cursor is. activate() is how the
 // addon hands over its provider; we keep it as the base.
 let unicode11;
 new Unicode11Addon().activate({ unicode: { register: (p) => (unicode11 = p) } });
-term.unicode.register(createMacBanglaProvider(unicode11));
-term.unicode.activeVersion = 'macos-bangla';
+const banglaWidths = createMacBanglaProvider(unicode11);
 
-const fit = new FitAddon();
-term.loadAddon(fit);
-term.open(document.getElementById('terminal'));
-fit.fit();
+// One tab: a terminal, its Bangla layer, and its own shell on the server.
+class Session {
+  static nextNumber = 1;
 
-const bangla = new BanglaLayer(term, { fontFamily: BANGLA_FONT });
-window.banglaTerminal = { term, bangla }; // handy for debugging in the console
+  constructor({ onExit, onTitle }) {
+    this.number = Session.nextNumber++;
+    this.title = '';
+    this.onExit = onExit;
+    this.onTitle = onTitle;
 
-// Connect to the shell.
-const wsUrl = new URL('/pty', location.href);
-wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-wsUrl.search = new URLSearchParams({ token, cols: term.cols, rows: term.rows });
-const ws = new WebSocket(wsUrl);
-ws.binaryType = 'arraybuffer';
+    this.pane = document.createElement('div');
+    this.pane.className = 'pane';
+    panesEl.appendChild(this.pane);
 
-const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+    this.term = new Terminal({
+      // Latin from JetBrains Mono; Bangla falls through to the invisible BnBlank.
+      fontFamily: '"JetBrains Mono", BnBlank, Menlo, monospace',
+      fontSize: FONT_SIZE,
+      lineHeight: 1.4, // Bangla needs room above and below
+      theme,
+      cursorBlink: true,
+      cursorStyle: 'bar', // a block cursor would hide the Bangla letter under it
+      scrollback: 10000,
+      macOptionIsMeta: true,
+      allowProposedApi: true, // needed for terminal.unicode
+    });
+    this.term.unicode.register(banglaWidths);
+    this.term.unicode.activeVersion = banglaWidths.version;
 
-ws.onopen = () => {
-  showStatus('');
-  term.focus();
+    this.fit = new FitAddon();
+    this.term.loadAddon(this.fit);
+    this.term.attachCustomKeyEventHandler((e) => !isTabShortcut(e)); // let tab shortcuts through
+    this.term.open(this.pane);
+    this.fit.fit();
+    this.bangla = new BanglaLayer(this.term, { fontFamily: BANGLA_FONT });
+
+    // Programs can set the title (e.g. oh-my-zsh shows the current folder).
+    this.term.onTitleChange((t) => {
+      this.title = t;
+      this.onTitle(this);
+    });
+    this.connect();
+  }
+
+  get label() {
+    return this.title || `Shell ${this.number}`;
+  }
+
+  connect() {
+    const url = new URL('/pty', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.search = new URLSearchParams({ token, cols: this.term.cols, rows: this.term.rows });
+    const ws = (this.ws = new WebSocket(url));
+    ws.binaryType = 'arraybuffer';
+
+    const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+    ws.onopen = () => showStatus('');
+    ws.onmessage = (e) => this.term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
+    ws.onclose = (e) => {
+      if (this.closed) return;
+      if (e.reason === 'shell exited') {
+        this.onExit(this); // typing `exit` closes the tab, like a normal terminal
+      } else {
+        this.term.write(`\r\n\x1b[2m[${e.reason || 'disconnected'}. Press Ctrl+Shift+W to close this tab.]\x1b[0m\r\n`);
+        if (e.code === 1006) showStatus('Could not connect. Is the server running, and is the token right?');
+      }
+    };
+    this.term.onData((data) => send({ type: 'input', data }));
+    this.term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
+  }
+
+  show(visible) {
+    this.pane.classList.toggle('active', visible);
+    if (visible) {
+      this.fit.fit();
+      this.bangla.schedule();
+      this.term.focus();
+    }
+  }
+
+  dispose() {
+    this.closed = true;
+    this.ws.close(); // the server ends the shell when the connection closes
+    this.term.dispose();
+    this.pane.remove();
+  }
+}
+
+// The tab list and which tab is showing.
+const tabs = {
+  sessions: [],
+  active: null,
+
+  open() {
+    const s = new Session({ onExit: (s) => this.close(s), onTitle: () => this.render() });
+    this.sessions.push(s);
+    this.activate(s);
+    return s;
+  },
+
+  close(s) {
+    const i = this.sessions.indexOf(s);
+    if (i === -1) return;
+    this.sessions.splice(i, 1);
+    s.dispose();
+    if (this.active === s) {
+      this.active = null;
+      const next = this.sessions[Math.min(i, this.sessions.length - 1)];
+      if (next) this.activate(next);
+    }
+    this.render();
+  },
+
+  activate(s) {
+    if (!s) return;
+    this.active = s;
+    for (const other of this.sessions) other.show(other === s);
+    this.render();
+  },
+
+  move(step) {
+    const n = this.sessions.length;
+    if (n < 2) return;
+    const i = this.sessions.indexOf(this.active);
+    this.activate(this.sessions[(i + step + n) % n]);
+  },
+
+  render() {
+    tabsEl.replaceChildren(
+      ...this.sessions.map((s, i) => {
+        const tab = document.createElement('div');
+        tab.className = 'tab' + (s === this.active ? ' active' : '');
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(s === this.active));
+        tab.title = i < 9 ? `${s.label}  (Ctrl+${i + 1})` : s.label;
+
+        const label = document.createElement('span');
+        label.className = 'tab-label';
+        label.textContent = s.label;
+
+        const close = document.createElement('button');
+        close.className = 'tab-close';
+        close.setAttribute('aria-label', `Close ${s.label}`);
+        close.title = 'Close tab (Ctrl+Shift+W)';
+        close.textContent = '×';
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.close(s);
+        });
+
+        tab.addEventListener('mousedown', (e) => {
+          if (e.button === 1) {
+            e.preventDefault(); // middle-click closes, like browser tabs
+            this.close(s);
+          }
+        });
+        tab.addEventListener('click', () => this.activate(s));
+        tab.append(label, close);
+        return tab;
+      }),
+    );
+    emptyEl.hidden = this.sessions.length > 0;
+    document.title = this.active ? `${this.active.label} · Bangla Terminal` : 'Bangla Terminal';
+  },
 };
-ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
-ws.onclose = (e) => {
-  term.write(`\r\n\x1b[2m[${e.reason || 'disconnected'}. Reload to start a new shell.]\x1b[0m\r\n`);
-  showStatus(e.code === 1006 ? 'Could not connect. Is the server running, and is the token right?' : '');
-};
 
-term.onData((data) => send({ type: 'input', data }));
-term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
-window.addEventListener('resize', () => fit.fit());
+// Keyboard shortcuts. The browser keeps Cmd+T / Cmd+W / Cmd+1-9 for its own
+// tabs and won't let a page use them, so these use Ctrl instead.
+function tabShortcut(e) {
+  if (!e.ctrlKey || e.metaKey || e.altKey) return null;
+  const key = e.key.toLowerCase();
+  if (e.shiftKey && key === 't') return () => tabs.open();
+  if (e.shiftKey && key === 'w') return () => tabs.active && tabs.close(tabs.active);
+  if (e.shiftKey && (e.code === 'BracketLeft' || key === '{')) return () => tabs.move(-1);
+  if (e.shiftKey && (e.code === 'BracketRight' || key === '}')) return () => tabs.move(1);
+  if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    const n = Number(e.code.slice(5));
+    // Ctrl+9 goes to the last tab, as in browsers.
+    return () => tabs.activate(n === 9 ? tabs.sessions.at(-1) : tabs.sessions[n - 1]);
+  }
+  return null;
+}
+const isTabShortcut = (e) => tabShortcut(e) !== null;
+
+window.addEventListener(
+  'keydown',
+  (e) => {
+    const action = tabShortcut(e);
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    action();
+  },
+  true,
+);
+
+$('new-tab').addEventListener('click', () => tabs.open());
+$('empty-new').addEventListener('click', () => tabs.open());
+window.addEventListener('resize', () => tabs.sessions.forEach((s) => s.fit.fit()));
+
+tabs.open();
+window.banglaTerminal = tabs; // handy for debugging in the console

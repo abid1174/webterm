@@ -25,6 +25,22 @@ because the token is required.
 
 Set `BANGLA_TERMINAL_TOKEN` to use a fixed token instead of a random one.
 
+## Tabs
+
+Each tab runs its own shell. Click **+** or use these shortcuts. They use Ctrl because
+the browser reserves Cmd+T, Cmd+W and Cmd+1–9 for its own tabs.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+W` | Close tab (typing `exit` also closes it) |
+| `Ctrl+1` … `Ctrl+8` | Go to tab 1–8 |
+| `Ctrl+9` | Go to the last tab |
+| `Ctrl+Shift+[` / `]` | Previous / next tab |
+
+Middle-click a tab to close it. A tab shows the title its shell sets (for example the
+current folder, if your zsh theme sets one), or "Shell N" otherwise.
+
 Try it: `cat samples/bangla.txt`
 
 ## Why Bangla breaks in terminals, and how this fixes it

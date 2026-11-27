@@ -8,7 +8,17 @@
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <div id="terminal"></div>
+    <header id="tabbar">
+      <div id="tabs" role="tablist" aria-label="Terminal tabs"></div>
+      <button id="new-tab" title="New tab (Ctrl+Shift+T)" aria-label="New tab">+</button>
+    </header>
+    <main id="panes">
+      <div id="empty" hidden>
+        <p>No open tabs.</p>
+        <button id="empty-new">Open a new tab</button>
+        <p class="hint">or press Ctrl+Shift+T</p>
+      </div>
+    </main>
     <div id="status" hidden></div>
     <script type="module" src="/app.js"></script>
   </body>
