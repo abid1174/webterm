@@ -1,0 +1,22 @@
+{
+  "name": "bangla-terminal",
+  "version": "1.0.0",
+  "description": "Web-based terminal that renders Bangla properly",
+  "scripts": {
+    "vendor": "sh scripts/vendor.sh",
+    "font": "node scripts/make-blank-font.js"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/noto-sans-bengali": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/xterm": "^6.0.0"
+  },
+  "devDependencies": {
+    "opentype.js": "^2.0.0"
+  },
+  "private": true
+}

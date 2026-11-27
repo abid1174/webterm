@@ -1,0 +1,103 @@
+/* Latin text: JetBrains Mono. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400;
+  font-display: block;
+  src: url(/vendor/fonts/jetbrains-mono-latin-400-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 700;
+  font-display: block;
+  src: url(/vendor/fonts/jetbrains-mono-latin-700-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400;
+  font-display: block;
+  src: url(/vendor/fonts/jetbrains-mono-latin-ext-400-normal.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 700;
+  font-display: block;
+  src: url(/vendor/fonts/jetbrains-mono-latin-ext-700-normal.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Bangla, drawn by the Bangla layer with full shaping. A variable font with a
+   width axis, so tight phrases can be condensed instead of shrunk. */
+@font-face {
+  font-family: 'Noto Sans Bengali';
+  font-weight: 100 900;
+  font-stretch: 62.5% 100%;
+  font-display: block;
+  src: url(/vendor/fonts/noto-sans-bengali-bengali-wdth-normal.woff2) format('woff2-variations');
+}
+
+/* Invisible Bangla glyphs. xterm.js "draws" Bangla with this so its broken
+   cell-by-cell rendering never shows; see scripts/make-blank-font.js. */
+@font-face {
+  font-family: 'BnBlank';
+  font-display: block;
+  src: url(/fonts/bn-blank.otf) format('opentype');
+  unicode-range: U+0964-0965, U+0980-09FF, U+200C-200D;
+}
+
+:root {
+  --bg: #16161e;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+#terminal {
+  position: absolute;
+  inset: 10px 0 0 12px;
+}
+
+/* The Bangla layer sits over xterm's text and never takes the mouse, so
+   selecting and clicking still go to the terminal underneath. */
+.bn-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+.bn-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  white-space: pre;
+}
+.bn-run {
+  position: absolute;
+  top: 0;
+  white-space: pre;
+  transform-origin: 0 50%;
+  font-kerning: normal;
+}
+
+#status {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #f7f7f7;
+  background: #b4413f;
+}
